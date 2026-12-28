@@ -286,7 +286,7 @@ ShaderEffect {
         visible: false
         width: Math.ceil(root.windowGeom.z / 2)
         height: Math.ceil(root.windowGeom.w / 2)
-        fragmentShader: root.turning ? Qt.resolvedUrl("../Shaders/qsb/chrome_hexrain_scatter.frag.qsb") : ""
+        fragmentShader: Qt.resolvedUrl("../Shaders/qsb/chrome_hexrain_scatter.frag.qsb")
         property var cellTex: cellSource
         property var lightTex: lightSource
         property real hsStage: root.hsStage
