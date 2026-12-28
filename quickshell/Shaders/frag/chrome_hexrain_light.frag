@@ -125,61 +125,26 @@ vec4 frontNegSunSlot(int s) {
 // Smooth palette cycle: maps a continuous phase to a colour that
 // morphs through primary → secondary → tertiary → primary as the
 // phase walks 0 → 1 → 2 → 3.
-vec3 paletteCycle(float phase) {
-    phase = mod(phase, 3.0);
-    int idx = int(phase);
-    float frac = phase - float(idx);
-    vec3 c0, c1;
-    if (idx == 0) {
-        c0 = ubuf.colorPrimary.rgb;
-        c1 = ubuf.colorSecondary.rgb;
-    } else if (idx == 1) {
-        c0 = ubuf.colorSecondary.rgb;
-        c1 = ubuf.colorTertiary.rgb;
-    } else {
-        c0 = ubuf.colorTertiary.rgb;
-        c1 = ubuf.colorPrimary.rgb;
-    }
-    return mix(c0, c1, frac);
-}
 
-// Same as paletteCycle but over the "Next" palette, for suns the flip
-// wave has reached.
-vec3 paletteCycleNext(float phase) {
-    phase = mod(phase, 3.0);
-    int idx = int(phase);
-    float frac = phase - float(idx);
-    vec3 c0, c1;
-    if (idx == 0) {
-        c0 = ubuf.colorPrimaryNext.rgb;
-        c1 = ubuf.colorSecondaryNext.rgb;
-    } else if (idx == 1) {
-        c0 = ubuf.colorSecondaryNext.rgb;
-        c1 = ubuf.colorTertiaryNext.rgb;
-    } else {
-        c0 = ubuf.colorTertiaryNext.rgb;
-        c1 = ubuf.colorPrimaryNext.rgb;
-    }
-    return mix(c0, c1, frac);
+// Back stars shine through the seams. Front stars light the material.
+vec3 backColor(float t) {
+    const vec3 A=vec3(0.245,0.265,1.00);
+    const vec3 B=vec3(0.90,0.08,0.57);
+    const vec3 C=vec3(0.105,0.205,0.87);
+    vec3 w = smoothstep(vec3(0.0),vec3(1.0),max(vec3(0.0),vec3(1.0)-abs(mod(t-vec3(0,1,2)+1.5,3.0)-1.5)));
+    return A*w.x+B*w.y+C*w.z;
 }
-
-// Flip-wave phase at a world-space position: hex steps from the origin
-// delay the start; each position then walks 0 → 1 over flipDuration.
-// Sun light changes palette per point as the wave passes it, so the
-// background's colour sweeps with the wave rather than a whole sun's
-// glow switching at once when the wave reaches its centre.
-float positionFlipPhase(vec2 worldPos, float pitchY) {
-    vec2 flipOrigin = vec2(ubuf.flipOriginX, ubuf.flipOriginY);
-    float distFromOrigin = distance(worldPos, flipOrigin);
-    float steps = distFromOrigin / max(pitchY, 1.0);
-    return clamp(
-        (ubuf.iTime - ubuf.flipStartTime - steps * ubuf.flipPropDelay) /
-        max(ubuf.flipDuration, 0.001),
-        0.0, 1.0);
+vec3 starColor(int slot, float seed) {
+    float t = 0.5+0.5*sin(ubuf.frontPaletteClock*0.6+seed*6.28318);
+    if(slot%3==0) return mix(vec3(0.095,0.83,0.94), vec3(0.45,1.0,0.70), 0.18+0.50*t);
+    if(slot%3==1) return mix(vec3(0.45,1.0,0.70), vec3(0.54,0.89,1.0), 0.25+0.50*t);
+    return mix(vec3(0.54,0.89,1.0), vec3(0.095,0.83,0.94), 0.16+0.45*t);
 }
-
-// Back-sun underglow: N back suns plus the fast streak, hue-capped, then
-// attenuated by the negative back suns.
+// Concentrated core, with a wider pool of grazing light around it.
+float irradiance(vec2 delta, float invSigma2) {
+    float r = dot(delta,delta)*invSigma2;
+    return 0.57*exp(-r*0.76) + 0.31*exp(-r*3.2) + 0.25*exp(-r*13.0);
+}
 vec3 underglow(vec2 px, float pitchY) {
     float canvasMax = max(ubuf.iResolution.x, ubuf.iResolution.y);
 
@@ -212,10 +177,7 @@ vec3 underglow(vec2 px, float pitchY) {
         float rateVar = 0.6 + colorHash * 0.8;
         float phaseColor = ubuf.backPaletteClock * 0.1 * rateVar
                          + slotAnchor + slotJitter;
-        float sunFlip = positionFlipPhase(px, pitchY);
-        vec3 col = mix(paletteCycle(phaseColor),
-                       paletteCycleNext(phaseColor),
-                       sunFlip);
+        vec3 col = backColor(phaseColor);
         lightRaw += col * g * actMask;
     }
     lightRaw *= ubuf.backSunStrength;
@@ -233,10 +195,7 @@ vec3 underglow(vec2 px, float pitchY) {
         // palette clock.
         float fbPhase = ubuf.backPaletteClock * 0.1
                       + fbPlace.w * 3.0;
-        float fbFlip = positionFlipPhase(px, pitchY);
-        vec3 fbCol = mix(paletteCycle(fbPhase),
-                         paletteCycleNext(fbPhase),
-                         fbFlip);
+        vec3 fbCol = backColor(fbPhase);
         lightRaw += fbCol * fbG * fbPlace.z * ubuf.fastBackSunStrength;
     }
 
@@ -282,7 +241,7 @@ void main() {
             if (s >= nFrontPos) break;
             vec4 place = frontSunSlot(s);
             vec2 toSun = place.xy - px;
-            float reach = exp(-dot(toSun, toSun) * frontInvSig2) * place.z;
+            float reach = irradiance(toSun, frontInvSig2) * place.z;
             dir += normalize(vec3(toSun, ubuf.frontSunHeight)) * reach;
         }
         fragColor = vec4(length(dir) > 1e-6 ? normalize(dir) : vec3(0.0, 0.0, 1.0), 1.0);
@@ -295,7 +254,7 @@ void main() {
             if (s >= nFrontPos) break;
             vec4 place = frontSunSlot(s);
             vec2 toSun = place.xy - px;
-            frontSunReach += exp(-dot(toSun, toSun) * frontInvSig2) * place.z;
+            frontSunReach += irradiance(toSun, frontInvSig2) * place.z;
         }
         // Several suns can sum past 1; the front-sun hue is a single
         // colour, so saturating is the right behaviour.
@@ -306,14 +265,17 @@ void main() {
     // Front-sun colour starts at colorTertiary (paletteCycle offset +2)
     // and optionally cycles on frontPaletteClock; it changes palette as
     // the flip wave passes this point.
-    float frontFlipNorm = positionFlipPhase(px, pitchY);
-    float fpt = ubuf.frontPaletteClock * 0.1;
-    vec3 frontSunColor = mix(paletteCycle(fpt + 2.0),
-                             paletteCycleNext(fpt + 2.0),
-                             frontFlipNorm);
 
-    // Front-negative suns: anti-spots that darken bodies in their reach.
-    // Strongest one wins (max, not sum) so overlaps can't pass the cap.
+    vec3 frontSunColor = vec3(0);
+    float energy = 0.0;
+    for (int s=0;s<10;s++) {
+        if(s>=nFrontPos) break;
+        vec4 place=frontSunSlot(s);
+        float weight=irradiance(place.xy-px,frontInvSig2)*place.z;
+        frontSunColor+=weight*starColor(s,place.w);
+        energy+=weight;
+    }
+    frontSunColor/=max(energy,0.00001);
     float frontNegSigma = max(ubuf.frontNegSunSize * canvasMax * 0.5, 1.0);
     float frontNegInvSig2 = 1.0 / (frontNegSigma * frontNegSigma);
     int nFrontNeg = int(ceil(ubuf.frontNegSunCount - 1e-6));

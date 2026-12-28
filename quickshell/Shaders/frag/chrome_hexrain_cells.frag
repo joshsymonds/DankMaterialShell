@@ -33,6 +33,7 @@ layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
     mat4 qt_Matrix;
     float qt_Opacity;
+    float hsStage;  // 0 black, 1 boot, 2 wall, 3 desktop
     float iTime;
     float cellSize;
     float heightClock;     // ∫ heightDriftSpeed dt (SunField.advance)
@@ -111,12 +112,20 @@ vec2 scaleTilt(vec2 center) {
     return lean * 0.70710678 * ubuf.tiltMax;
 }
 
-// Flip-wave phase of the cell at `center` (0 → 1 over flipDuration once
-// the wave reaches it; hex steps from the origin delay the start).
-float cellFlipPhase(vec2 center, float pitchY) {
-    float steps = distance(center, vec2(ubuf.flipOriginX, ubuf.flipOriginY)) / max(pitchY, 1.0);
-    return clamp((ubuf.iTime - ubuf.flipStartTime - steps * ubuf.flipPropDelay)
-                 / max(ubuf.flipDuration, 0.001), 0.0, 1.0);
+// One smooth turn, anywhere in the three-second window. The depth seed
+// makes a given tile feel the same weight through successive turns.
+float cellFlipPhase(vec2 center) {
+    if(ubuf.hsStage>=3.0)return 0.0;
+    float thickness=hash(center*0.023+vec2(83.0,29.0));
+    float span=mix(0.30,0.58,thickness);
+    float i=max(1.0,ubuf.cellSize);
+    float row=floor(center.y/(1.7320508*i)+0.5);
+    vec2 key=vec2(floor(center.x/(2.0*i)-0.5*mod(row,2.0)+0.5),row)
+        +floor(ubuf.hsStage)*vec2(111.0,59.0);
+    float start=(1.0-span)*hash(key+vec2(11.5,37.2));
+    float t=clamp((fract(ubuf.hsStage)-start)/span,0.0,1.0);
+    float p=smoothstep(0.0,1.0,t);
+    return floor(ubuf.hsStage)==1.0 ? p : 1.0-p;
 }
 
 vec4 axisAngle(vec3 axis, float angle) {
@@ -132,17 +141,10 @@ vec3 rotate(vec4 q, vec3 v) {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
-// Flip axis: in-plane, roughly perpendicular to the direction from the
-// wave origin so scales tip over away from it like dominoes, snapped to
-// the nearest of the hexagon's symmetry lines (every 30°). A half-turn
-// about any other line mirrors the hexagon into a rotated copy of
-// itself that no longer lines up with its neighbours; about a symmetry
-// line it lands exactly on its own outline.
+// Each slab turns around one of its own symmetry axes. A half-turn
+// lands on the original footprint whichever direction the tile faces.
 vec2 flipAxis(vec2 center) {
-    vec2 out_ = center - vec2(ubuf.flipOriginX, ubuf.flipOriginY);
-    if (length(out_) < 0.001) return vec2(1.0, 0.0);
-    float stride = PI3 * 0.5;
-    float angle = floor(atan(out_.x, -out_.y) / stride + 0.5) * stride;
+    float angle = floor(6.0 * hash(center * 0.013 + vec2(41.0, 23.0))) * PI3 * 0.5;
     return vec2(cos(angle), sin(angle));
 }
 
@@ -185,13 +187,18 @@ vec2 neighbourCenter(vec2 center, float k, float pitchX, float pitchY, float i) 
 
 // Height of the scale centred at `center` above the canvas plane (px):
 // its height field value plus the bar-zone bump.
+float halfDepth(vec2 center) {
+    // Twice to four times the stock slab thickness. Thicker tiles turn slower.
+    return ubuf.slabThickness * (1.0 + hash(center * 0.023 + vec2(83.0, 29.0)));
+}
+
 float heightPx(vec2 center) {
     return (scaleHeight(center) + barElevationFor(center)) * ubuf.heightRange;
 }
 
 // Orientation of the scale centred at `center`: its flip, then its tilt.
-vec4 scaleOrientation(vec2 center, float pitchY) {
-    float flip = 3.14159265 * smoothstep(0.0, 1.0, cellFlipPhase(center, pitchY));
+vec4 scaleOrientation(vec2 center) {
+    float flip = 3.14159265 * cellFlipPhase(center);
     vec2 tilt = scaleTilt(center);
     float lean = length(tilt);
     vec4 qTilt = lean > 1e-5 ? axisAngle(vec3(-tilt.y, tilt.x, 0.0) / lean, lean)
@@ -208,11 +215,11 @@ vec4 scaleOrientation(vec2 center, float pitchY) {
 // shared edge, plus half a px for rounding.
 float neighbourReach(vec2 center, float k, float pitchX, float pitchY, float i) {
     vec2 c = neighbourCenter(center, k, pitchX, pitchY, i);
-    vec4 q = scaleOrientation(c, pitchY);
+    vec4 q = scaleOrientation(c);
     vec3 lift = vec3(c, heightPx(c));
     float seamWidth = max(0.1, ubuf.hexBevel * i * 0.04);
     float corner = (i - seamWidth + 0.75) * 1.1547005;   // inradius / cos 30°
-    float halfT = max(ubuf.slabThickness, 0.1) * 0.5;
+    float halfT = halfDepth(c);
     float camDist = max(ubuf.cameraDistance, 100.0);
     vec2 eye = ubuf.iResolution.xy * 0.5;
     vec2 n = vec2(cos(k * PI3), sin(k * PI3));
@@ -275,7 +282,7 @@ vec4 edgeStreams(vec2 cellCenter, float bucket, float i) {
     vec2 windDir = vec2(cos(windAngle), sin(windAngle));
     float windBoost = 0.30 + 0.70 * max(0.0, dot(edgeFaceDir, windDir));
 
-    return vec4(vec3(litA, litB, litC) * windBoost, heightPx(cellCenter));
+    return vec4(vec3(litA, litB, litC) * windBoost, halfDepth(cellCenter));
 }
 
 
@@ -303,12 +310,12 @@ void main() {
         return;
     }
     if (j > 8.5) {
-        float flip = 3.14159265 * smoothstep(0.0, 1.0, cellFlipPhase(cellCenter, pitchY));
+        float flip = 3.14159265 * cellFlipPhase(cellCenter);
         fragColor = vec4(heightPx(cellCenter), flip, flipAxis(cellCenter));
         return;
     }
     if (j > 7.5) {
-        fragColor = scaleOrientation(cellCenter, pitchY);
+        fragColor = scaleOrientation(cellCenter);
         return;
     }
     // j 6, 7: signed height differences to the neighbours (and j 7 the

@@ -11,6 +11,8 @@ import qs.DCommon.Session
 Item {
     id: root
     property string screenName: ""
+    property bool sessionSurface: false
+    readonly property var output: Quickshell.screens.find(s => s.name === root.screenName) ?? null
     readonly property bool hasCustomWallpaper: SettingsData.lockScreenWallpaperPath !== ""
 
     function encodeFileUrl(path) {
@@ -18,7 +20,7 @@ Item {
             return "";
         return "file://" + path.split('/').map(s => encodeURIComponent(s)).join('/');
     }
-    readonly property bool ready: wallpaperBackground.active ? (wallpaperBackground.item?.ready ?? false) : (backdropLoader.item?.ready || backdropLoader.item?.liveReady || false)
+    readonly property bool ready: satin.active ? satin.status === Loader.Ready : wallpaperBackground.active ? (wallpaperBackground.item?.ready ?? false) : (backdropLoader.item?.ready || backdropLoader.item?.liveReady || false)
     readonly property string renderKey: LockPlacementService.backgroundKey(screenName, width, height)
 
     Rectangle {
@@ -30,7 +32,7 @@ Item {
         id: backdropLoader
         anchors.fill: parent
         active: {
-            if (root.hasCustomWallpaper)
+            if (satin.active || root.hasCustomWallpaper)
                 return false;
             var currentWallpaper = SessionData.getMonitorWallpaper(screenName);
             return !currentWallpaper || (currentWallpaper && currentWallpaper.startsWith("#"));
@@ -63,7 +65,7 @@ Item {
         readonly property real screenScale: CompositorService.getScreenScale(Quickshell.screens.find(s => s.name === root.screenName) ?? null)
         readonly property size decodeSize: Qt.size(Math.round(width * screenScale), Math.round(height * screenScale))
 
-        active: wallpaperSource !== "" && width > 0 && height > 0
+        active: !satin.active && wallpaperSource !== "" && width > 0 && height > 0
         asynchronous: false
 
         sourceComponent: fillModeName === "Scrolling" ? scrollWallpaperComp : plainWallpaperComp
@@ -83,6 +85,16 @@ Item {
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.expressiveCurves.expressiveEffects
             }
+        }
+    }
+
+    Loader {
+        id: satin
+        anchors.fill: parent
+        active: root.sessionSurface && !root.hasCustomWallpaper && root.output !== null
+        sourceComponent: HexrainWallpaper {
+            modelData: root.output
+            lockSurface: true
         }
     }
 

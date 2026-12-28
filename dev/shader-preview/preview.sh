@@ -43,13 +43,7 @@ fi
 # Compiles every shader; the main pass goes last so the scene's reload
 # (triggered by the main .qsb changing) sees fresh pre-pass .qsbs too.
 compile() {
-    for s in "${SHADERS[@]}"; do
-        if qsb --qt6 -o "$QSB_DIR/$s.frag.qsb" "$FRAG_DIR/$s.frag" 2>&1; then
-            printf '\033[32m[%s]\033[0m  recompiled %s.frag\n' "$(date +%H:%M:%S)" "$s"
-        else
-            printf '\033[31m[%s]\033[0m  qsb failed — keeping previous %s.frag.qsb\n' "$(date +%H:%M:%S)" "$s" >&2
-        fi
-    done
+    "$FRAG_DIR/../compile-hexrain" qt "$QSB_DIR"
 }
 
 # Fresh build so on-screen reflects the .frags, not whatever was last committed.
