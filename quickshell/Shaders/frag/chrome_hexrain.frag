@@ -451,24 +451,41 @@ vec3 incident(vec2 px) {
     vec3 hue=risingSun(back,lightAt(px,1.0).rgb);
     return hue * sqrt(max(back.r,max(back.g,back.b)));
 }
-vec2 nearestTile(vec2 p,float dx,float dy) {
+vec2 nearestTile(vec2 p, float dx, float dy, out vec2 local) {
     float row=floor(p.y/dy);
     vec2 a=vec2(floor(p.x/dx-0.5*mod(row,2.0)+0.5),row);
     vec2 b=vec2(floor(p.x/dx-0.5*mod(row+1.0,2.0)+0.5),row+1.0);
     vec2 u=p-latticeCenter(a,dx,dy), v=p-latticeCenter(b,dx,dy);
-    return dot(u,u)<dot(v,v)?a:b;
+    bool nearerA = dot(u,u) < dot(v,v);
+    local = nearerA ? u : v;
+    return nearerA ? a : b;
 }
-// Clip a light ray against all four slab pairs in the moving hex's local space.
-float transmission(vec2 c,vec2 origin,vec3 ray,float z,float dx,float dy,float a) {
-    vec4 q=cellTexel(c,8.0);
-    q.xyz=-q.xyz;
-    vec3 p=rotate(q,vec3(origin-latticeCenter(c,dx,dy),-cellTexel(c,9.0).x));
-    vec3 d=rotate(q,ray);
-    vec4 u=vec4(p.xyzz);
-    u.yz=0.8660254*p.y+vec2(0.5,-0.5)*p.x;
+// The eye and light rays cross the tile plane at the same point.
+struct Slab {
+    vec4 inverseQ;
+    vec4 origin;
+    vec4 extent;
+};
+
+Slab slabAt(vec2 c, vec2 local, float height, float a) {
+    vec4 q = cellTexel(c, 8.0);
+    q.xyz = -q.xyz;
+    vec3 p = rotate(q, vec3(local, -height));
+    vec4 u = p.xyzz;
+    u.yz = 0.8660254 * p.y + vec2(0.5, -0.5) * p.x;
+    return Slab(q, u, vec4(a, a, a, depthOf(c)));
+}
+
+Slab neighbourSlab(vec2 c, vec2 p, float dx, float dy, float a) {
+    return slabAt(c, p - latticeCenter(c, dx, dy), cellTexel(c, 9.0).x, a);
+}
+
+float transmission(Slab slab, vec3 ray, float z) {
+    vec3 d = rotate(slab.inverseQ, ray);
+    vec4 u = slab.origin;
+    vec4 h = slab.extent;
     vec4 v=vec4(d.xyzz);
     v.yz=0.8660254*d.y+vec2(0.5,-0.5)*d.x;
-    vec4 h=vec4(a,a,a,depthOf(c));
     vec4 inv=1.0/mix(v,vec4(1e-6),lessThan(abs(v),vec4(1e-6)));
     vec4 lo=(-h-u)*inv, hi=(h-u)*inv;
     vec4 left=min(lo,hi),right=max(lo,hi);
@@ -498,22 +515,22 @@ vec3 throughLight(vec2 px,vec3 ro,vec3 rd) {
 // Soft optical halo from nearby visible openings. Every tap follows a
 // camera ray to the back plane. No projection along the tile faces.
 float cameraGap(vec2 p,vec3 ro,float dx,float dy,float a){
-    vec2 c=nearestTile(p,dx,dy);
-    float gate=smoothstep(0.13,0.98,sin(cellTexel(c,9.0).y));
+    vec2 local;
+    vec2 c = nearestTile(p, dx, dy, local);
+    vec4 pose = cellTexel(c, 9.0);
+    float gate=smoothstep(0.13,0.98,sin(pose.y));
     if(gate<=0.0)return 0.0;
     vec3 ray=vec3((ro.xy-p)/ro.z,1.0);
-    float vis=transmission(c,p,ray,50.0,dx,dy,a);
+    float vis = transmission(slabAt(c, local, pose.x, a), ray, 50.0);
     if(vis<=0.0)return 0.0;
-    vec2 local=p-latticeCenter(c,dx,dy);
     for(int j=0;j<6;j++){
         vec2 n=vec2(cos(float(j)*PI3),sin(float(j)*PI3));
-        if(dot(local,n)>a-18.0)
-            vis*=transmission(neighbourIdx(c,j),p,ray,50.0,dx,dy,a);
+        if (dot(local,n) > a-18.0)
+            vis *= transmission(neighbourSlab(neighbourIdx(c,j), p, dx, dy, a), ray, 50.0);
     }
     return gate*vis;
 }
 vec3 haloLight(vec2 px,vec3 ro,vec3 rd,float dx,float dy,float a){
-    if(fract(HS_STAGE)==0.0)return vec3(0);
     vec3 radiance=throughLight(px,ro,rd);
     if(max(radiance.r,max(radiance.g,radiance.b))<0.009)return vec3(0);
     float openSum=0.0;
@@ -525,41 +542,61 @@ vec3 haloLight(vec2 px,vec3 ro,vec3 rd,float dx,float dy,float a){
     return radiance*(0.88/48.0)*openSum;
 }
 
+float slitVisibility(Slab slab, vec3 lightRay, vec3 eyeRay) {
+    return min(transmission(slab, lightRay, 48.0), transmission(slab, eyeRay, 48.0));
+}
+
 // A ray from the light to a sample in the air crosses the tile plane at p.
 // Require the gap to be visible to the viewer as well as to the sun.
 float slit(vec2 p,vec3 sun,vec3 ro,float dx,float dy,float a) {
-    vec2 c=nearestTile(p,dx,dy);
-    float tilt=sin(cellTexel(c,9.0).y);
+    vec2 local;
+    vec2 c = nearestTile(p, dx, dy, local);
+    vec4 pose = cellTexel(c, 9.0);
+    float tilt=sin(pose.y);
     if(tilt<=0.35)return 0.0;
     vec3 lightRay=vec3((sun.xy-p)/sun.z,1);
     vec3 eyeRay=vec3((ro.xy-p)/ro.z,1);
-    float vis=min(transmission(c,p,lightRay,48.0,dx,dy,a),transmission(c,p,eyeRay,48.0,dx,dy,a));
+    float vis = slitVisibility(slabAt(c, local, pose.x, a), lightRay, eyeRay);
     if(vis<=0.0)return 0.0;
-    vec2 local=p-latticeCenter(c,dx,dy);
     for(int j=0;j<6;j++){
         vec2 n=vec2(cos(float(j)*PI3),sin(float(j)*PI3));
         if(dot(local,n)>a-21.0){
             vec2 h=neighbourIdx(c,j);
-            vis*=min(transmission(h,p,lightRay,48.0,dx,dy,a),transmission(h,p,eyeRay,48.0,dx,dy,a));
+            vis *= slitVisibility(neighbourSlab(h, p, dx, dy, a), lightRay, eyeRay);
         }
     }
     return smoothstep(0.35,0.97,tilt)*vis;
+}
+
+// Only shafts need a surface hit. Bloom has its own camera rays.
+const float COLUMN_RADIUS = 300.0;
+const float MIN_EMISSION = 0.025;
+
+vec2 projectedSun(vec3 sun, vec3 ro) {
+    return ro.xy + (sun.xy - ro.xy) * (ro.z / (ro.z - sun.z));
+}
+
+bool needsSurface(vec2 px, vec3 ro) {
+    for (int k = 0; k < 5; k++) {
+        if (emitter(k).z < MIN_EMISSION) continue;
+        if (length(px - projectedSun(lampAt(k), ro)) <= COLUMN_RADIUS) return true;
+    }
+    return false;
 }
 
 // Integrate the forward lobe between the visible surface and the camera.
 // In perspective the sample's shadow lookup travels from the pixel toward
 // the projected sun. The shaft broadens as it comes out of the aperture.
 vec3 columnLight(vec2 px, vec3 ro, vec3 rd, float surface,float dx,float dy,float a){
-    if(fract(HS_STAGE)==0.0)return vec3(0);
     vec3 outLight=vec3(0);
     for(int k=0;k<5;k++){
         vec4 e=emitter(k);
-        if (e.z<0.025)continue;
+        if (e.z<MIN_EMISSION)continue;
         vec3 sun=lampAt(k);
-        vec2 centre=ro.xy+(sun.xy-ro.xy)*(ro.z/(ro.z-sun.z));
+        vec2 centre=projectedSun(sun, ro);
         vec2 radial=px-centre;
         float dist=length(radial);
-        if(dist>300.0)continue;
+        if(dist>COLUMN_RADIUS)continue;
         float sum=0.0;
         float offset=fract(52.982*fract(dot(px,vec2(0.06711056,0.00583715))));
         const int N=48;
@@ -575,7 +612,7 @@ vec3 columnLight(vec2 px, vec3 ro, vec3 rd, float surface,float dx,float dy,floa
             sum+=visible*gate*(0.52+0.48*smoothstep(0.0,0.26,f))*(1.0-smoothstep(0.06,1.0,f));
         }
         vec3 col=risingSun(lightAt(sun.xy,0.0).rgb,lightAt(centre,1.0).rgb);
-        outLight+=mix(col,vec3(1.0),0.15)*e.z*sum*(2.42/float(N))*(1.0-smoothstep(200.0,300.0,dist));
+        outLight+=mix(col,vec3(1.0),0.15)*e.z*sum*(2.42/float(N))*(1.0-smoothstep(200.0,COLUMN_RADIUS,dist));
     }
     return outLight/(1.0+0.72*max(outLight.r,max(outLight.g,outLight.b)));
 }
@@ -770,7 +807,8 @@ vec3 shadeScale(Hit hit, vec3 ro, vec3 rd, float i, float pitchX, float pitchY,
                 float vis=1.0;
                 for(int j=0;j<6;j++) {
                     vec2 other=neighbourIdx(hit.cell,j);
-                    vis*=transmission(other,origin,ray,world.z,pitchX,pitchY,apothem);
+                    vis *= transmission(neighbourSlab(other, origin, pitchX, pitchY, apothem), ray, world.z);
+                    if (vis <= 0.0) break;
                 }
                 highlight+=w*vis*(0.34*nl+pow(focus,15.0)*smoothstep(0.0,0.22,nl));
             }
@@ -889,7 +927,14 @@ vec3 scaleField(vec2 px, float i, float pitchX, float pitchY) {
     const float AA_PX = 0.75;   // neighbourReach in the cell pass grows by the same
     float seamWidth = max(0.1, ubuf.hexBevel * i * 0.04);
     float apothem = i - seamWidth;
-
+    float camDist = max(ubuf.cameraDistance, 100.0);
+    vec3 ro = vec3(ubuf.iResolution.xy * 0.5, camDist);
+    vec3 rd = normalize(vec3(px, 0.0) - ro);
+#ifdef HS_SCATTER
+    if (fract(HS_STAGE) == 0.0) return vec3(0.0);
+    vec3 bloom = haloLight(px, ro, rd, pitchX, pitchY, apothem);
+    if (!needsSurface(px, ro)) return bloom;
+#endif
 
     // The flat-tiling cell under px: the scale under it before parallax.
     float row0 = floor(px.y / pitchY);
@@ -900,10 +945,6 @@ vec3 scaleField(vec2 px, float i, float pitchX, float pitchY) {
     bool nearRow0 = dot(d0, d0) < dot(d1, d1);
     vec2 cellIdx = nearRow0 ? c0 : c1;
     vec2 local = nearRow0 ? d0 : d1;
-
-    float camDist = max(ubuf.cameraDistance, 100.0);
-    vec3 ro = vec3(ubuf.iResolution.xy * 0.5, camDist);
-    vec3 rd = normalize(vec3(px, 0.0) - ro);
 
     // A neighbouring scale reaches past the edge it shares with this cell
     // only by parallax, tilt and (while turning over) its thickness; the
@@ -921,7 +962,6 @@ vec3 scaleField(vec2 px, float i, float pitchX, float pitchY) {
             testScale(neighbourIdx(cellIdx, k), ro, rd, pitchX, pitchY, apothem + AA_PX, hit, behind);
     }
 #ifdef HS_SCATTER
-    vec3 bloom=haloLight(px,ro,rd,pitchX,pitchY,apothem);
     vec3 beam=columnLight(px,ro,rd,hit.t>1e29 ? 0.0 : ro.z+rd.z*hit.t,pitchX,pitchY,apothem);
     float peak=max(beam.r,max(beam.g,beam.b));
     vec3 fog=bloom*(1.0-0.57*smoothstep(0.0,0.35,peak))+beam;
