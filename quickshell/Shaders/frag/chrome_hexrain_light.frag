@@ -136,8 +136,9 @@ vec3 backColor(float t) {
 }
 vec3 starColor(int slot, float seed) {
     float t = 0.5+0.5*sin(ubuf.frontPaletteClock*0.6+seed*6.28318);
-    if(slot%3==0) return mix(vec3(0.095,0.83,0.94), vec3(0.45,1.0,0.70), 0.18+0.50*t);
-    if(slot%3==1) return mix(vec3(0.45,1.0,0.70), vec3(0.54,0.89,1.0), 0.25+0.50*t);
+    float paletteIndex = mod(float(slot), 3.0);
+    if (paletteIndex == 0.0) return mix(vec3(0.095,0.83,0.94), vec3(0.45,1.0,0.70), 0.18+0.50*t);
+    if (paletteIndex == 1.0) return mix(vec3(0.45,1.0,0.70), vec3(0.54,0.89,1.0), 0.25+0.50*t);
     return mix(vec3(0.54,0.89,1.0), vec3(0.095,0.83,0.94), 0.16+0.45*t);
 }
 // Concentrated core, with a wider pool of grazing light around it.
