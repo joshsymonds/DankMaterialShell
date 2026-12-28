@@ -164,6 +164,7 @@ Item {
     property color primaryContainerColor: Theme.primaryContainer
     property color tertiaryColor: Theme.tertiary
 
+    property real hsStage: 3
     readonly property url shaderSource: {
         switch (mode) {
         case "test":
@@ -171,7 +172,8 @@ Item {
         case "aurora":
             return Qt.resolvedUrl("../Shaders/qsb/chrome_aurora.frag.qsb");
         case "hexrain":
-            return Qt.resolvedUrl("../Shaders/qsb/chrome_hexrain.frag.qsb");
+            return Qt.resolvedUrl(hsStage >= 3 ? "../Shaders/qsb/chrome_hexrain_desktop.frag.qsb"
+                                              : "../Shaders/qsb/chrome_hexrain.frag.qsb");
         default:
             return "";
         }
@@ -185,6 +187,7 @@ Item {
         anchors.fill: parent
         active: root.hasShader
         sourceComponent: HexrainEffect {
+            hsStage: root.hsStage
             passesEnabled: root.mode === "hexrain"
             iTime: root.iTime
             intensity: root.intensity

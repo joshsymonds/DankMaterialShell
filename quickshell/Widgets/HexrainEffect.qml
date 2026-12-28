@@ -15,6 +15,8 @@ ShaderEffect {
     id: root
 
     property bool passesEnabled: true
+    property real hsStage: 3
+    readonly property bool turning: passesEnabled && hsStage % 1 !== 0
 
     property real iTime: 0
     property vector3d iResolution: Qt.vector3d(width, height, 1)
@@ -133,6 +135,12 @@ ShaderEffect {
     property vector4d frontSun8: slot(sunField.front[8])
     property vector4d frontSun9: slot(sunField.front[9])
 
+    property vector4d backSun0: slot(sunField.back[0])
+    property vector4d backSun1: slot(sunField.back[1])
+    property vector4d backSun2: slot(sunField.back[2])
+    property vector4d backSun3: slot(sunField.back[3])
+    property vector4d fastBackSun: slot(sunField.fastBack)
+    property var scatterTex: scatterSource
     property var cellTex: cellSource
     property var lightTex: lightSource
 
@@ -145,6 +153,7 @@ ShaderEffect {
         width: root.gridCols * root.gridCellTexels
         height: root.gridRows
         fragmentShader: root.cellShader
+        property real hsStage: root.hsStage
         property real iTime: root.iTime
         property real cellSize: root.cellSize
         property real heightClock: root.heightClock
@@ -267,6 +276,75 @@ ShaderEffect {
         sourceItem: root.passesEnabled ? lightPass : null
         hideSource: true
         textureSize: Qt.size(lightPass.width, lightPass.height)
+        format: ShaderEffectSource.RGBA16F
+        smooth: true
+    }
+
+    // Each surface scatters just its own half-resolution slice.
+    ShaderEffect {
+        id: scatter
+        visible: false
+        width: Math.ceil(root.windowGeom.z / 2)
+        height: Math.ceil(root.windowGeom.w / 2)
+        fragmentShader: root.turning ? Qt.resolvedUrl("../Shaders/qsb/chrome_hexrain_scatter.frag.qsb") : ""
+        property var cellTex: cellSource
+        property var lightTex: lightSource
+        property real hsStage: root.hsStage
+        property real iTime: root.iTime
+        property real intensity: root.intensity
+        property real cellSize: root.cellSize
+        property vector3d iResolution: root.iResolution
+        property vector4d colorPrimary: root.colorPrimary
+        property vector4d colorSecondary: root.colorSecondary
+        property vector4d colorPrimaryContainer: root.colorPrimaryContainer
+        property vector4d colorTertiary: root.colorTertiary
+        property real modeAmount: root.modeAmount
+        property real domeStrength: root.domeStrength
+        property real seamGlow: root.seamGlow
+        property real seamBase: root.seamBase
+        property real heightAmount: root.heightAmount
+        property real matteness: root.matteness
+        property real hexBevel: root.hexBevel
+        property real heightRange: root.heightRange
+        property real tiltMax: root.tiltMax
+        property real slabThickness: root.slabThickness
+        property real domeHeight: root.domeHeight
+        property real cameraDistance: root.cameraDistance
+        property real grainScale: root.grainScale
+        property real grainStrength: root.grainStrength
+        property real rimGlow: root.rimGlow
+        property real keyLight: root.keyLight
+        property real scaleShadow: root.scaleShadow
+        property real occlusion: root.occlusion
+        property real frontSunStrength: root.frontSunStrength
+        property vector4d colorPrimaryNext: root.colorPrimaryNext
+        property vector4d colorSecondaryNext: root.colorSecondaryNext
+        property vector4d colorPrimaryContainerNext: root.colorPrimaryContainerNext
+        property vector4d colorTertiaryNext: root.colorTertiaryNext
+        property real flipOriginX: root.flipOriginX
+        property real flipOriginY: root.flipOriginY
+        property real flipStartTime: root.flipStartTime
+        property real flipPropDelay: root.flipPropDelay
+        property real flipDuration: root.flipDuration
+        property vector4d windowGeom: root.windowGeom
+        property real gridCols: root.gridCols
+        property real gridRows: root.gridRows
+        property real gridMargin: root.gridMargin
+        property real gridCellTexels: root.gridCellTexels
+        property real lightCols: root.lightCols
+        property real lightRows: root.lightRows
+        property real lightTexelPx: root.lightTexelPx
+        property vector4d backSun0: root.backSun0
+        property vector4d backSun1: root.backSun1
+        property vector4d backSun2: root.backSun2
+        property vector4d backSun3: root.backSun3
+        property vector4d fastBackSun: root.fastBackSun
+    }
+
+    ShaderEffectSource {
+        id: scatterSource
+        sourceItem: root.turning ? scatter : null
+        textureSize: Qt.size(scatter.width, scatter.height)
         format: ShaderEffectSource.RGBA16F
         smooth: true
     }

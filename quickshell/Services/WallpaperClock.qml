@@ -18,6 +18,10 @@ import qs.Services
 Singleton {
     id: root
 
+    // Advance independently of the sun speed. A reversal continues at
+    // the current angle, even if the user unlocks during the lock turn.
+    readonly property real targetStage: IdleService.isShellLocked ? 2 : 3
+    property real stage: 3
     property real iTime: 0
     readonly property real speed: {
         const s = SceneStateService.scenes.wallpaper;
@@ -51,6 +55,12 @@ Singleton {
             const dt = Math.min(Math.max(now - root._lastTickMs, 0), 250) / 1000;
             root._lastTickMs = now;
             root.iTime += dt * root.speed;
+            if (root.stage !== root.targetStage) {
+                const step = dt / 3;
+                root.stage = root.stage < root.targetStage
+                    ? Math.min(root.targetStage, root.stage + step)
+                    : Math.max(root.targetStage, root.stage - step);
+            };
         }
     }
 }

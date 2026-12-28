@@ -140,6 +140,7 @@ FocusScope {
 
     LockScreenBackground {
         id: background
+        sessionSurface: root.sessionLock !== null
         anchors.fill: parent
         screenName: root.screenName
     }
