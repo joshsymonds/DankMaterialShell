@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reads uniforms.json (new schema: { shader: {...}, harness: {...} }) and
+# Reads a Halmasuit scene (schema: { shader: {...}, harness: {...} }) and
 # prints the corresponding nix snippet for nix-config:
 # home-manager/dms/default.nix barConfigs[0]. Paste-ready.
 #
@@ -19,15 +19,16 @@
 
 set -euo pipefail
 
-cd "$(dirname "$(readlink -f "$0")")"
+here=$(dirname "$(readlink -f "$0")")
 
-if [[ ! -f uniforms.json ]]; then
-    echo "to-nix.sh: uniforms.json missing in $(pwd)" >&2
+scene=${1:-${HEXRAIN_SOURCE:-$here/../../../halmasuit/hexrain}/scenes/wallpaper.json}
+if [[ ! -f "$scene" ]]; then
+    echo "to-nix.sh: $scene missing" >&2
     exit 1
 fi
 
 read_field() {
-    jq -r "$1" uniforms.json
+    jq -r "$1" "$scene"
 }
 
 intensity=$(read_field '.shader.intensity')

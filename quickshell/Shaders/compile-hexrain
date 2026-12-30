@@ -1,33 +1,14 @@
 #!/usr/bin/env bash
-# Compile the same scene for Qt Quick or extract GLES for a native renderer.
+# Refresh the shell's runtime snapshots or forward an explicit build.
 set -euo pipefail
-src=$(dirname "$0")
-out=$2
-mkdir -p "$out"
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-case "$1" in
-    qt) flags=(--qt6) ;;
-    android) flags=(--glsl "300 es") ;;
-    halmasuit) flags=(--glsl "300 es" -D HS_CANVAS) ;;
-    *) echo "usage: build-hexrain qt|android|halmasuit output-dir" >&2; exit 2 ;;
-esac
-compile() {
-    local name="chrome_hexrain$1.frag" input="chrome_hexrain$2.frag"
-    shift 2
-    qsb "${flags[@]}" "$@" -o "$tmp/$name.qsb" "$src/frag/$input"
-    if [[ ${flags[0]} == --qt6 ]]; then
-        cp "$tmp/$name.qsb" "$out/"
-    else
-        qsb -x "glsl,300 es" -o "$out/$name" "$tmp/$name.qsb"
-    fi
-}
-compile _cells _cells
-compile _light _light
-compile _scatter "" -D HS_SCATTER
-compile _desktop "" -D HS_DESKTOP
-# The live preview watches the final shader for changes.
-compile "" ""
-if [[ $1 != qt ]]; then
-    cp "$src/scenes/wallpaper.json" "$out/scene.json"
+here=$(dirname "$(readlink -f "$0")")
+src=${HEXRAIN_SOURCE:-$here/../../../halmasuit/hexrain}
+if [[ ! -f "$src/compile-hexrain" ]]; then
+    echo "Set HEXRAIN_SOURCE to the hexrain directory in a Halmasuit checkout." >&2
+    exit 1
 fi
+if (( $# )); then
+    exec bash "$src/compile-hexrain" "$@"
+fi
+bash "$src/compile-hexrain" qt "$here/qsb"
+cp "$src"/scenes/wallpaper{,-alt}.json "$here/scenes/"

@@ -11,11 +11,11 @@ import "hexrain/Widgets"
 // changing the FRAG/QSB constants in preview.sh).
 //
 // Two paths to mutate state:
-//   1. Edit dev/shader-preview/uniforms.json in your text editor → save → live.
+//   1. Edit the active scene in your text editor → save → live.
 //   2. Drag sliders / type hex codes in the right-hand panel → click Save when
-//      satisfied. Both paths converge on uniforms.json as the source of truth.
+//      satisfied. Both paths converge on the scene JSON as the source of truth.
 //
-// Schema (uniforms.json):
+// Schema (the scene JSON):
 //   {
 //     "shader":  { <uniformName>: <number|hexString>, ... },   // GPU uniforms
 //     "harness": { <knob>: <number>, ... }                     // QML-only
@@ -45,11 +45,10 @@ FloatingWindow {
         if (!u.endsWith("/")) u += "/";
         return u;
     }
-    // Default paths point at the production scenes/ directory in the
-    // DMS repo so dev edits ARE the production scene state — saving
-    // here updates what the live wallpaper / bar / popouts render.
-    property string activePath: harnessDir + "../../quickshell/Shaders/scenes/wallpaper.json"
-    property string targetPath: harnessDir + "../../quickshell/Shaders/scenes/wallpaper-alt.json"
+    // preview.sh resolves the editable source tree before launching QML.
+    readonly property string sceneDir: Quickshell.env("HEXRAIN_SOURCE") + "/scenes/"
+    property string activePath: sceneDir + "wallpaper.json"
+    property string targetPath: sceneDir + "wallpaper-alt.json"
     readonly property string qsbPath: harnessDir + "../../quickshell/Shaders/qsb/chrome_hexrain.frag.qsb"
 
     // ===== Live state =====
@@ -808,14 +807,14 @@ FloatingWindow {
     // Native FileDialog (QtQuick.Dialogs or Qt.labs.platform) crashes
     // inside Quickshell because there's no full QCoreApplication and
     // the xdg-desktop-portal handshake fails. So we build our own:
-    // a FolderListModel scans for *.json scenes in harnessDir and a
+    // a FolderListModel scans for *.json scenes in sceneDir and a
     // single Popup shows them as a clickable list. The popup is
     // re-purposed for Open/Browse/Save-As via its `mode` and `onChoose`
     // callback.
 
     FolderListModel {
         id: scenesModel
-        folder: "file://" + root.harnessDir
+        folder: "file://" + root.sceneDir
         nameFilters: ["*.json"]
         showDirs: false
         sortField: FolderListModel.Name
@@ -875,7 +874,7 @@ FloatingWindow {
                 color: "#808080"
                 font.family: "monospace"
                 font.pixelSize: 10
-                text: root.harnessDir
+                text: root.sceneDir
                 elide: Text.ElideMiddle
             }
 
@@ -943,7 +942,7 @@ FloatingWindow {
                     text: scenePicker.mode === "saveAs" ? "Save" : "Open"
                     enabled: nameField.text.length > 0
                     onClicked: {
-                        const fp = root.harnessDir + nameField.text;
+                        const fp = root.sceneDir + nameField.text;
                         scenePicker.pick(fp);
                     }
                 }

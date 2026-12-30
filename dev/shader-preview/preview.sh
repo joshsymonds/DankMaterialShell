@@ -3,7 +3,7 @@
 #
 # Watches the chrome_hexrain shaders (main pass + cell and light pre-passes)
 # and recompiles all three to .qsb when any of them is saved. The QML scene
-# watches uniforms.json and the main .qsb independently (a reload re-fetches
+# watches the scene JSON and the main .qsb independently (a reload re-fetches
 # all three) — this script is the .frag→.qsb compiler and the quickshell
 # launcher.
 #
@@ -13,15 +13,16 @@
 # their parent directory rather than the files directly, because editors (and
 # Edit tools) commonly do atomic rename-over which detaches a file-level watch.
 #
-# WARNING: overwrites the production .qsbs in-tree. Intentional — .qsb is
-# committed alongside .frag, so iterating here stages both. `git checkout`
-# reverts.
+# The preview updates the shell's .qsb files. Edit GLSL and scene presets
+# in Halmasuit and refresh the shell snapshots with Shaders/compile-hexrain.
 
 set -euo pipefail
 
-cd "$(dirname "$(readlink -f "$0")")"
-
-readonly FRAG_DIR="../../quickshell/Shaders/frag"
+here=$(dirname "$(readlink -f "$0")")
+HEXRAIN_SOURCE=$(realpath "${HEXRAIN_SOURCE:-$here/../../../halmasuit/hexrain}")
+cd "$here"
+export HEXRAIN_SOURCE
+readonly FRAG_DIR="$HEXRAIN_SOURCE/frag"
 readonly QSB_DIR="../../quickshell/Shaders/qsb"
 readonly SHADERS=(chrome_hexrain_cells chrome_hexrain_light chrome_hexrain)
 readonly QML="ShaderPreview.qml"
@@ -37,13 +38,13 @@ done
 # rest of the script. Subsequent invocations are instant (nix store cache).
 if [[ -z "${INSIDE_PREVIEW_NIX_SHELL:-}" ]]; then
     export INSIDE_PREVIEW_NIX_SHELL=1
-    exec nix-shell -p qt6.qtshadertools inotify-tools --run "$0 $*"
+    exec nix-shell -p qt6.qtshadertools inotify-tools --run './preview.sh'
 fi
 
 # Compiles every shader; the main pass goes last so the scene's reload
 # (triggered by the main .qsb changing) sees fresh pre-pass .qsbs too.
 compile() {
-    "$FRAG_DIR/../compile-hexrain" qt "$QSB_DIR"
+    bash "$HEXRAIN_SOURCE/compile-hexrain" qt "$QSB_DIR"
 }
 
 # Fresh build so on-screen reflects the .frags, not whatever was last committed.
@@ -63,7 +64,7 @@ trap cleanup EXIT INT TERM
 printf '\n'
 printf '  \033[1mShader preview running.\033[0m  pid=%s\n' "$QS_PID"
 printf '  Edit \033[36m%s\033[0m or any \033[36m%s/chrome_hexrain*.frag\033[0m and save.\n' \
-    "uniforms.json" "$(realpath --relative-to="$PWD" "$FRAG_DIR")"
+    "$HEXRAIN_SOURCE/scenes/wallpaper.json" "$(realpath --relative-to="$PWD" "$FRAG_DIR")"
 printf '  Ctrl-C to exit.\n\n'
 
 # Watch parent directory, filter by filename. Catches both write-in-place
